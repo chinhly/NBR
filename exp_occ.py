@@ -124,7 +124,96 @@ def load_data(args):
     )
 
 
+def _ensure_dgl_available():
+    """Use installed DGL if working; otherwise install a pure-PyTorch shim for DNNTSP."""
+    import sys
+    import types
+
+    try:
+        import dgl  # noqa: F401
+        import dgl.function  # noqa: F401
+        return
+    except Exception:
+        for mod_name in [k for k in sys.modules if k == "dgl" or k.startswith("dgl.")]:
+            sys.modules.pop(mod_name, None)
+
+    class _PureTorchDGLGraph:
+        def __init__(self, src, dst, num_nodes, device="cpu"):
+            self._src = src
+            self._dst = dst
+            self._num_nodes = int(num_nodes)
+            self.device = device
+            self.ndata = {}
+            self.edata = {}
+
+        def to(self, device):
+            self.device = device
+            return self
+
+        def local_var(self):
+            return _PureTorchDGLGraph(
+                self._src, self._dst, self._num_nodes, device=self.device
+            )
+
+        def batch_num_nodes(self):
+            return [self._num_nodes]
+
+        def update_all(self, message_func, reduce_func):
+            op, u_key, e_key, msg_key = message_func
+            red_op, red_in, out_key = reduce_func
+            if op != "u_mul_e" or red_op != "sum" or msg_key != red_in:
+                raise NotImplementedError(
+                    f"Unsupported DGL shim ops: {message_func}, {reduce_func}"
+                )
+
+            n = self.ndata[u_key]
+            e = self.edata[e_key]  # (E, T, 1)
+            num_nodes = self._num_nodes
+            t_steps = e.shape[1]
+
+            if num_nodes == 0:
+                self.ndata[out_key] = n.new_zeros((0, t_steps, n.shape[-1]))
+                return
+
+            if e.shape[0] == num_nodes * num_nodes:
+                w = e.squeeze(-1).view(num_nodes, num_nodes, t_steps)
+                if n.dim() == 2:
+                    self.ndata[out_key] = torch.einsum("uvt,uf->vtf", w, n)
+                else:
+                    self.ndata[out_key] = torch.einsum("uvt,utf->vtf", w, n)
+            else:
+                src_idx = torch.as_tensor(self._src, dtype=torch.long, device=n.device)
+                dst_idx = torch.as_tensor(self._dst, dtype=torch.long, device=n.device)
+                n_src = n[src_idx] if n.dim() == 3 else n[src_idx].unsqueeze(1)
+                msg = n_src * e
+                out = n.new_zeros((num_nodes, t_steps, n.shape[-1]))
+                out.index_add_(0, dst_idx, msg)
+                self.ndata[out_key] = out
+
+    def _dgl_graph(data, num_nodes=None):
+        src, dst = data
+        src_list = list(src)
+        dst_list = list(dst)
+        if num_nodes is None:
+            num_nodes = max(max(src_list, default=-1), max(dst_list, default=-1)) + 1
+        return _PureTorchDGLGraph(src_list, dst_list, num_nodes)
+
+    dgl_mod = types.ModuleType("dgl")
+    dgl_mod.DGLGraph = _PureTorchDGLGraph
+    dgl_mod.graph = _dgl_graph
+
+    fn_mod = types.ModuleType("dgl.function")
+    fn_mod.u_mul_e = lambda u, e, out: ("u_mul_e", u, e, out)
+    fn_mod.sum = lambda msg, out: ("sum", msg, out)
+    dgl_mod.function = fn_mod
+
+    sys.modules["dgl"] = dgl_mod
+    sys.modules["dgl.function"] = fn_mod
+    print("[Info] DGL not found; using pure-PyTorch graph ops for DNNTSP.")
+
+
 def resolve_dnntsp_device(requested):
+    _ensure_dgl_available()
     if requested != "auto":
         return requested
     if not torch.cuda.is_available():

@@ -21,7 +21,7 @@ pandas>=2.2.2
 pyarrow>=16.0.0
 matplotlib>=3.9.0
 
-# Optional for DNNTSP (DGL binary wheel must match your exact torch & CUDA version):
+# Optional for DNNTSP (search_occ.py & exp_occ.py auto-fallback to pure PyTorch if DGL is omitted):
 #   pip install torch==2.4.1
 #   GPU (CUDA 12.1): pip install dgl -f https://data.dgl.ai/wheels/torch-2.4/cu121/repo.html
 #   GPU (CUDA 12.4): pip install dgl -f https://data.dgl.ai/wheels/torch-2.4/cu124/repo.html
