@@ -55,7 +55,24 @@ class SafeUPCF(UPCF):
 
 
 class SafeBeacon(Beacon):
-    """Beacon wrapper isolating each fit() in its own TF1 graph across Optuna trials."""
+    """Beacon wrapper fixing SciPy sum(1).toarray() bug and isolating TF1 graphs across Optuna trials."""
+
+    def _normalize(self, adj_matrix):
+        """Symmetrically normalize adjacency matrix across SciPy/NumPy versions."""
+        from scipy.sparse import diags
+
+        row_sum = np.asarray(adj_matrix.sum(1), dtype="float32").ravel()
+        d_inv_sqrt = np.power(
+            row_sum,
+            -0.5,
+            out=np.zeros_like(row_sum, dtype="float32"),
+            where=row_sum != 0,
+        )
+        d_mat_inv_sqrt = diags(d_inv_sqrt)
+        normalized_matrix = (
+            adj_matrix.dot(d_mat_inv_sqrt).transpose().dot(d_mat_inv_sqrt)
+        )
+        return normalized_matrix.tocsr()
 
     def fit(self, train_set, val_set=None):
         import tensorflow.compat.v1 as tf
