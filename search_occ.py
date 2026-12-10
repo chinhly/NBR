@@ -319,6 +319,18 @@ def get_max_seq_length(eval_method):
     )
 
 
+def _build_tpe_sampler(storage, study_name, base_seed):
+    """Avoid replaying initial TPESampler RNG sequences when resuming a stored study."""
+    sampler_seed = base_seed
+    if storage is not None and base_seed is not None:
+        try:
+            existing_study = optuna.load_study(study_name=study_name, storage=storage)
+            sampler_seed = base_seed + len(existing_study.trials)
+        except KeyError:
+            pass
+    return optuna.samplers.TPESampler(seed=sampler_seed)
+
+
 def build_search_entries(args, next_basket_eval, opt_metric, storage):
     selected = set(args.models)
     entries = []
@@ -350,6 +362,7 @@ def build_search_entries(args, next_basket_eval, opt_metric, storage):
         entries.append(("gptop", "GPTop", search, {}))
 
     if "tifuknn" in selected:
+        study_name = f"tifuknn_{args.data_name}_{opt_metric.name}_seed{args.seed}"
         search = NextBasketOptunaSearch(
             model=TIFUKNN(name="TIFUKNN", verbose=args.debug),
             space=[
@@ -362,14 +375,15 @@ def build_search_entries(args, next_basket_eval, opt_metric, storage):
             metric=opt_metric,
             eval_method=next_basket_eval,
             n_trials=args.n_trials,
-            sampler=optuna.samplers.TPESampler(seed=args.seed),
+            sampler=_build_tpe_sampler(storage, study_name, args.seed),
             storage=storage,
-            study_name=f"tifuknn_{args.data_name}_{opt_metric.name}_seed{args.seed}",
+            study_name=study_name,
         )
         search.verbose = args.debug
         entries.append(("tifuknn", "TIFUKNN", search, {}))
 
     if "upcf" in selected:
+        study_name = f"upcf_{args.data_name}_{opt_metric.name}_seed{args.seed}"
         search = NextBasketOptunaSearch(
             model=SafeUPCF(name="UPCF", verbose=args.debug),
             space=[
@@ -380,15 +394,16 @@ def build_search_entries(args, next_basket_eval, opt_metric, storage):
             metric=opt_metric,
             eval_method=next_basket_eval,
             n_trials=args.n_trials,
-            sampler=optuna.samplers.TPESampler(seed=args.seed),
+            sampler=_build_tpe_sampler(storage, study_name, args.seed),
             storage=storage,
-            study_name=f"upcf_{args.data_name}_{opt_metric.name}_seed{args.seed}",
+            study_name=study_name,
         )
         search.verbose = args.debug
         entries.append(("upcf", "UPCF", search, {}))
 
     if "dnntsp" in selected:
         dnntsp_device = resolve_dnntsp_device(args.device)
+        study_name = f"dnntsp_{args.data_name}_{opt_metric.name}_seed{args.seed}"
         search = NextBasketOptunaSearch(
             model=DNNTSP(
                 name="DNNTSP",
@@ -412,9 +427,9 @@ def build_search_entries(args, next_basket_eval, opt_metric, storage):
             metric=opt_metric,
             eval_method=next_basket_eval,
             n_trials=args.n_trials,
-            sampler=optuna.samplers.TPESampler(seed=args.seed),
+            sampler=_build_tpe_sampler(storage, study_name, args.seed),
             storage=storage,
-            study_name=f"dnntsp_{args.data_name}_{opt_metric.name}_seed{args.seed}",
+            study_name=study_name,
         )
         search.verbose = args.debug
         entries.append(
@@ -428,6 +443,7 @@ def build_search_entries(args, next_basket_eval, opt_metric, storage):
 
     if "beacon" in selected:
         max_seq_length = get_max_seq_length(next_basket_eval)
+        study_name = f"beacon_{args.data_name}_{opt_metric.name}_seed{args.seed}"
         search = NextBasketOptunaSearch(
             model=SafeBeacon(
                 name="Beacon",
@@ -450,9 +466,9 @@ def build_search_entries(args, next_basket_eval, opt_metric, storage):
             metric=opt_metric,
             eval_method=next_basket_eval,
             n_trials=args.n_trials,
-            sampler=optuna.samplers.TPESampler(seed=args.seed),
+            sampler=_build_tpe_sampler(storage, study_name, args.seed),
             storage=storage,
-            study_name=f"beacon_{args.data_name}_{opt_metric.name}_seed{args.seed}",
+            study_name=study_name,
         )
         search.verbose = args.debug
         entries.append(
